@@ -207,6 +207,26 @@ table.mini td.name{white-space:normal;min-width:80px}
 ul.story{margin:10px 0 0;padding-left:18px;color:var(--muted);font-size:14px}
 ul.story li{margin:3px 0}
 .column{margin-top:14px;padding:14px 16px;background:var(--bg);border-radius:6px;white-space:pre-wrap;max-width:75ch;line-height:1.6}
+.poscroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.poscroll table{min-width:720px}
+.pobar{display:inline-flex;height:11px;width:150px;background:var(--line);border-radius:2px;overflow:hidden;vertical-align:middle}
+.pobar i{display:block;height:100%}
+.pochip{display:inline-block;font-size:12px;font-weight:700;padding:3px 8px;border-radius:999px;white-space:nowrap}
+.pochip.in{background:rgba(31,122,76,.16);color:#1F7A4C}
+.pochip.win{background:rgba(176,124,12,.16);color:#8A6209}
+.pochip.help{background:rgba(190,96,20,.16);color:#9A5212}
+.pochip.dead{background:rgba(176,42,55,.14);color:#A3252F}
+tr.cutline td{border-bottom:2px solid var(--pennant)}
+.scen{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+.scg{background:var(--bg);border-radius:6px;padding:12px 14px}
+.scg h4{font-size:15px;margin:0 0 8px}
+.sl{font-size:13px;line-height:1.5;color:var(--muted);margin-bottom:4px}
+.sl .who{font-weight:700;color:var(--ink)}
+.cagew{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:12px}
+.cagec{background:var(--bg);border-radius:6px;padding:12px 14px}
+.cagen{font-weight:700;font-size:15px}
+.cagep{font-size:30px;font-weight:800;color:#A3252F;line-height:1.1;margin:2px 0 4px}
+@media (max-width:760px){.scen,.cagew{grid-template-columns:1fr}}
 .pwr{margin:0;padding-left:22px}
 .pwr li{margin:0 0 8px}
 .pwr-m{font-weight:700}
@@ -245,6 +265,7 @@ pre.tpl{margin:0;padding:10px 12px;background:var(--bg);border-radius:6px;overfl
   <div class="tabs" role="tablist" id="tabs">
     <button role="tab" data-tab="week" type="button">This week</button>
     <button role="tab" data-tab="book" type="button">Sportsbook</button>
+    <button role="tab" data-tab="playoffs" type="button">Playoffs</button>
     <button role="tab" data-tab="standings" type="button">All-time standings</button>
     <button role="tab" data-tab="h2h" type="button">Head to head</button>
     <button role="tab" data-tab="managers" type="button">Managers</button>
@@ -642,8 +663,8 @@ function renderChrome(){
 function render(){
   $$('#tabs button').forEach(function(b){ b.setAttribute('aria-selected', String(b.dataset.tab === state.tab)); });
   $$('.scope button').forEach(function(b){ b.setAttribute('aria-pressed', String(b.dataset.scope === state.scope)); });
-  $('.scope').style.visibility = (state.tab === 'trends' || state.tab === 'seasons' || state.tab === 'week' || state.tab === 'book') ? 'hidden' : 'visible';
-  var v = { week:viewWeek, book:viewBook, standings:viewStandings, h2h:viewH2H, managers:viewManager, records:viewRecords, trends:viewTrends, seasons:viewSeasons }[state.tab];
+  $('.scope').style.visibility = (state.tab === 'trends' || state.tab === 'seasons' || state.tab === 'week' || state.tab === 'book' || state.tab === 'playoffs') ? 'hidden' : 'visible';
+  var v = { week:viewWeek, book:viewBook, playoffs:viewPlayoffs, standings:viewStandings, h2h:viewH2H, managers:viewManager, records:viewRecords, trends:viewTrends, seasons:viewSeasons }[state.tab];
   $('#view').innerHTML = L.games.length ? v() : '<div class="panel"><p>No games yet. Use Import league data to add your league\'s history.</p></div>';
 }
 
@@ -1269,6 +1290,284 @@ var column = { text:'', busy:false, ctl:null, note:'' };
 function modelBlurb(sd){
   return 'Projected scores are 70% ESPN\'s projection for each lineup and 30% the team\'s own scoring history (this season, leaning on a toned-down last season early on). Head-to-head history and win-loss record are shown for context but don\'t move the odds. Weekly scores swing about ' + Math.round(sd) + ' points either way, so nothing here is a lock.';
 }
+
+/* ---------------- Playoff engine: odds by simulation, clinching by exact enumeration ---------------- */
+var poCache = null;
+function poInputs(){
+  var s = curSeason();
+  var played = {}, teams = L.managers.slice();
+  L.games.forEach(function(g){
+    if (g.season !== s || !isReg(g)) return;
+    sides(g).forEach(function(x){ (played[x.m] = played[x.m] || []).push({ w:g.week, pf:x.pf, pa:x.pa }); });
+  });
+  var rem = L.upcoming.filter(function(g){ return g.season === s; })
+    .map(function(g){ return { w:g.week, a:g.a, b:g.b }; })
+    .sort(function(x, y){ return x.w - y.w; });
+  if (!rem.length) return null;
+  var start = {}, par = {}, sd0 = scoreSD();
+  teams.forEach(function(m){
+    var list = (played[m] || []).slice().sort(function(a, b){ return a.w - b.w; });
+    if (!list.length) return;
+    var pfs = list.map(function(x){ return x.pf; });
+    var own = Math.sqrt(pfs.reduce(function(a, x){ return a + Math.pow(x - mean(pfs), 2); }, 0) / Math.max(1, pfs.length - 1));
+    start[m] = { w:list.filter(function(x){ return x.pf > x.pa; }).length,
+                 t:list.filter(function(x){ return x.pf === x.pa; }).length,
+                 gp:list.length, pf:pfs.reduce(function(a, x){ return a + x; }, 0) };
+    start[m].l = list.length - start[m].w - start[m].t;
+    par[m] = { mu:0.65 * mean(pfs) + 0.35 * mean(pfs.slice(-4)), sd:0.5 * own + 0.5 * sd0 };
+  });
+  teams = teams.filter(function(m){ return start[m]; });
+  return { season:s, teams:teams, start:start, par:par, rem:rem, nextWeek:rem[0].w,
+           spots:cfg().playoffTeams, byes:Math.max(0, L.managers.length - cfg().playoffTeams * 2 >= 0 ? 2 : 0) };
+}
+function poNorm(rng, mu, sd){
+  var u = 1 - rng(), v = rng();
+  return mu + sd * Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+function poSim(inp, runs){
+  var rng = mulberry(20260001), T = inp.teams, n = T.length, idx = {};
+  T.forEach(function(m, i){ idx[m] = i; });
+  var spots = inp.spots, byes = 2;
+  var seedC = T.map(function(){ return new Array(n).fill(0); });
+  var po = new Array(n).fill(0), bye = new Array(n).fill(0), last = new Array(n).fill(0);
+  var winPO = new Array(n).fill(0), winN = new Array(n).fill(0), winBye = new Array(n).fill(0), winLast = new Array(n).fill(0);
+  var losePO = new Array(n).fill(0), loseN = new Array(n).fill(0), loseBye = new Array(n).fill(0), loseLast = new Array(n).fill(0);
+  var wins = new Array(n), pf = new Array(n), ord = new Array(n), nextRes = new Array(n);
+  for (var r = 0; r < runs; r++) {
+    for (var i = 0; i < n; i++) { wins[i] = inp.start[T[i]].w + inp.start[T[i]].t / 2; pf[i] = inp.start[T[i]].pf; nextRes[i] = -1; }
+    for (var gi = 0; gi < inp.rem.length; gi++) {
+      var g = inp.rem[gi], ia = idx[g.a], ib = idx[g.b];
+      if (ia == null || ib == null) continue;
+      var sa = poNorm(rng, inp.par[g.a].mu, inp.par[g.a].sd), sb = poNorm(rng, inp.par[g.b].mu, inp.par[g.b].sd);
+      pf[ia] += sa; pf[ib] += sb;
+      var aw = sa >= sb;
+      wins[aw ? ia : ib] += 1;
+      if (g.w === inp.nextWeek) { nextRes[ia] = aw ? 1 : 0; nextRes[ib] = aw ? 0 : 1; }
+    }
+    for (i = 0; i < n; i++) ord[i] = i;
+    ord.sort(function(x, y){ return (wins[y] - wins[x]) || (pf[y] - pf[x]); });
+    for (var k = 0; k < n; k++) {
+      var t = ord[k];
+      seedC[t][k]++;
+      var isPO = k < spots, isBye = k < byes, isLast = k === n - 1;
+      if (isPO) po[t]++;
+      if (isBye) bye[t]++;
+      if (isLast) last[t]++;
+      if (nextRes[t] === 1) { winN[t]++; if (isPO) winPO[t]++; if (isBye) winBye[t]++; if (isLast) winLast[t]++; }
+      else if (nextRes[t] === 0) { loseN[t]++; if (isPO) losePO[t]++; if (isBye) loseBye[t]++; if (isLast) loseLast[t]++; }
+    }
+  }
+  var out = {};
+  T.forEach(function(m, i){
+    var p = function(a, b){ return b ? 100 * a / b : null; };
+    out[m] = { po:100 * po[i] / runs, bye:100 * bye[i] / runs, last:100 * last[i] / runs,
+      seeds:seedC[i].map(function(c){ return 100 * c / runs; }),
+      win:{ po:p(winPO[i], winN[i]), bye:p(winBye[i], winN[i]), last:p(winLast[i], winN[i]) },
+      lose:{ po:p(losePO[i], loseN[i]), bye:p(loseBye[i], loseN[i]), last:p(loseLast[i], loseN[i]) } };
+  });
+  return out;
+}
+function poExact(inp){
+  var T = inp.teams, n = T.length, R = inp.rem.length;
+  if (R > 18) return null;                              // too many combinations to enumerate
+  var idx = {}; T.forEach(function(m, i){ idx[m] = i; });
+  var wk1 = inp.rem.filter(function(g){ return g.w === inp.nextWeek; }), k1 = wk1.length;
+  var groups = 1 << k1, combos = 1 << R, spots = inp.spots;
+  var worst = [], best = [], worstAll = new Array(n).fill(0), bestAll = new Array(n).fill(99);
+  for (var gq = 0; gq < groups; gq++) { worst.push(new Array(n).fill(0)); best.push(new Array(n).fill(99)); }
+  var base = T.map(function(m){ return inp.start[m].w + inp.start[m].t / 2; });
+  var wins = new Array(n);
+  for (var c = 0; c < combos; c++) {
+    for (var i = 0; i < n; i++) wins[i] = base[i];
+    for (var gi = 0; gi < R; gi++) {
+      var g = inp.rem[gi], ia = idx[g.a], ib = idx[g.b];
+      if (ia == null || ib == null) continue;
+      wins[(c >> gi) & 1 ? ia : ib] += 1;
+    }
+    var grp = c & (groups - 1);
+    for (i = 0; i < n; i++) {
+      var more = 0, same = 0;
+      for (var j = 0; j < n; j++) { if (j === i) continue; if (wins[j] > wins[i]) more++; else if (wins[j] === wins[i]) same++; }
+      var bRank = more + 1, wRank = more + same + 1;
+      if (wRank > worst[grp][i]) worst[grp][i] = wRank;
+      if (bRank < best[grp][i]) best[grp][i] = bRank;
+      if (wRank > worstAll[i]) worstAll[i] = wRank;
+      if (bRank < bestAll[i]) bestAll[i] = bRank;
+    }
+  }
+  var now = {};
+  T.forEach(function(m, i){ now[m] = { clinched:worstAll[i] <= spots, eliminated:bestAll[i] > spots, safeLast:worstAll[i] < n }; });
+  function holds(cond, test){                            // cond: {gameIndexInWeek1: winnerIsA}
+    var any = false;
+    for (var g2 = 0; g2 < groups; g2++) {
+      var ok = true;
+      for (var key in cond) if (((g2 >> key) & 1) !== (cond[key] ? 1 : 0)) ok = false;
+      if (!ok) continue;
+      any = true;
+      if (!test(g2)) return false;
+    }
+    return any;
+  }
+  function findCond(i, kind){                            // smallest set of week-1 results that forces it
+    var test = kind === 'clinch' ? function(g2){ return worst[g2][i] <= spots; }
+             : kind === 'elim'   ? function(g2){ return best[g2][i] > spots; }
+             : function(g2){ return worst[g2][i] < n; };
+    if (holds({}, test)) return [];
+    for (var size = 1; size <= Math.min(3, k1); size++) {
+      var found = null;
+      (function sweep(startIdx, picked){
+        if (found) return;
+        if (picked.length === size) {
+          for (var mask = 0; mask < (1 << size); mask++) {
+            var cond = {};
+            picked.forEach(function(gi2, bi){ cond[gi2] = !!((mask >> bi) & 1); });
+            if (holds(cond, test)) { found = cond; return; }
+          }
+          return;
+        }
+        for (var gi2 = startIdx; gi2 < k1; gi2++) sweep(gi2 + 1, picked.concat([gi2]));
+      })(0, []);
+      if (found) {
+        return Object.keys(found).map(function(gi2){
+          var g = wk1[gi2];
+          return found[gi2] ? { win:g.a, over:g.b } : { win:g.b, over:g.a };
+        });
+      }
+    }
+    return null;
+  }
+  var locks = { clinch:{}, elim:{}, safeLast:{} };
+  T.forEach(function(m, i){
+    if (!now[m].clinched) locks.clinch[m] = findCond(i, 'clinch');
+    if (!now[m].eliminated) locks.elim[m] = findCond(i, 'elim');
+  });
+  return { now:now, locks:locks, week1:wk1 };
+}
+function poAll(){
+  var key = L.games.length + '|' + (L.upcoming.length ? L.upcoming[0].week : 0);
+  if (poCache && poCache.key === key) return poCache.val;
+  var inp = poInputs();
+  var val = inp ? { inp:inp, sim:poSim(inp, 20000), exact:poExact(inp) } : null;
+  poCache = { key:key, val:val };
+  return val;
+}
+function poCondText(list, subject){
+  if (!list) return null;
+  if (!list.length) return 'already settled';
+  var parts = list.map(function(c){
+    if (c.win === subject) return 'wins';
+    if (c.over === subject) return 'loses';
+    return esc(c.win) + ' beats ' + esc(c.over);
+  });
+  parts.sort(function(a, b){ return (a === 'wins' || a === 'loses') ? -1 : (b === 'wins' || b === 'loses') ? 1 : 0; });
+  return parts.join(' and ');
+}
+
+function poStatus(m, A){
+  var s = A.sim[m], ex = A.exact && A.exact.now[m];
+  if (ex && ex.clinched) return ['in', 'Clinched'];
+  if (ex && ex.eliminated) return ['dead', 'Eliminated'];
+  if (s.po >= 97) return ['in', 'In control'];
+  if (s.po >= 60) return ['win', 'Win and in'];
+  if (s.po >= 15) return ['win', 'Must win'];
+  if (s.po >= 2) return ['help', 'Needs chaos'];
+  return ['dead', 'Cooked'];
+}
+function poBar(seeds, spots){
+  var shade = ['#C8922A','#D8A43A','#A8762013','#2E6FB8'];
+  var out = '';
+  seeds.forEach(function(v, i){
+    if (v < 0.4) return;
+    var col = i < 2 ? '#C8922A' : i < spots ? '#2E6FB8' : 'var(--line)';
+    out += '<i style="width:' + v + '%;background:' + col + '" title="Seed ' + (i + 1) + ': ' + f1(v) + '%"></i>';
+  });
+  return '<span class="pobar">' + out + '</span>';
+}
+function viewPlayoffs(){
+  var A = poAll();
+  if (!A) return '<div class="panel"><h3>Playoff picture</h3><p class="muted">The regular season schedule is finished, so there is nothing left to project. The picture comes back when next season\'s schedule is imported.</p></div>';
+  var inp = A.inp, spots = inp.spots, n = inp.teams.length;
+  var rows = inp.teams.slice().sort(function(a, b){
+    return (inp.start[b].w + inp.start[b].t / 2) - (inp.start[a].w + inp.start[a].t / 2) || inp.start[b].pf - inp.start[a].pf;
+  });
+  var left = Math.max.apply(null, inp.rem.map(function(g){ return g.w; })) - inp.nextWeek + 1;
+  var out = '<section class="panel"><h3>Playoff picture</h3>' +
+    '<p class="muted">Top ' + spots + ' make the playoffs, top two get a bye, ties broken by total points. ' +
+    left + ' week' + (left === 1 ? '' : 's') + ' left. Odds from 20,000 simulated seasons; clinching and elimination are exact.</p>' +
+    '<div class="poscroll"><table><thead><tr><th>#</th><th class="l">Manager</th><th>Record</th><th>Points</th>' +
+    '<th>Playoffs</th><th>Bye</th><th>Wk ' + inp.nextWeek + ' swing</th><th class="l">Status</th><th class="l">Seed 1 → out</th></tr></thead><tbody>';
+  rows.forEach(function(m, i){
+    var st = inp.start[m], s = A.sim[m], tag = poStatus(m, A);
+    var swing = (s.win.po == null || s.lose.po == null) ? null : s.win.po - s.lose.po;
+    out += '<tr' + (i + 1 === spots ? ' class="cutline"' : '') + '><td>' + (i + 1) + '</td>' +
+      '<td class="name">' + esc(m) + '</td><td>' + rec(st.w, st.l, st.t) + '</td><td>' + f1(st.pf) + '</td>' +
+      '<td><b>' + Math.round(s.po) + '%</b></td><td>' + Math.round(s.bye) + '%</td>' +
+      '<td>' + (swing == null ? '–' : '+' + Math.round(swing)) + '</td>' +
+      '<td class="l"><span class="pochip ' + tag[0] + '">' + tag[1] + '</span></td>' +
+      '<td class="l">' + poBar(s.seeds, spots) + '</td></tr>';
+  });
+  out += '</tbody></table></div></section>';
+
+  // Scenario board
+  var wk1 = inp.rem.filter(function(g){ return g.w === inp.nextWeek; });
+  out += '<section class="panel"><h3>Week ' + inp.nextWeek + ' scenarios</h3>' +
+    '<p class="muted">What each result does to the field. Clinching and elimination lines hold no matter how the other games go.</p><div class="scen">';
+  wk1.forEach(function(g) {
+    var lines = '';
+    [g.a, g.b].forEach(function(m){
+      var s = A.sim[m], o = m === g.a ? g.b : g.a, extra = [];
+      if (A.exact) {
+        Object.keys(A.exact.locks.clinch).forEach(function(t){
+          var c = A.exact.locks.clinch[t];
+          if (c && c.length === 1 && c[0].win === m) extra.push('<b>' + esc(t) + ' clinches</b>');
+        });
+        Object.keys(A.exact.locks.elim).forEach(function(t){
+          var c = A.exact.locks.elim[t];
+          if (c && c.length === 1 && c[0].win === m) extra.push('<b>' + esc(t) + ' is eliminated</b>');
+        });
+      }
+      lines += '<div class="sl"><span class="who">' + esc(m) + ' wins</span> playoffs ' +
+        '<b>' + (s.win.po == null ? '–' : Math.round(s.win.po) + '%') + '</b>' +
+        (s.bye >= 3 ? ', bye ' + (s.win.bye == null ? '–' : Math.round(s.win.bye) + '%') : '') +
+        (s.last >= 3 ? ', last place ' + (s.win.last == null ? '–' : Math.round(s.win.last) + '%') : '') +
+        (extra.length ? ' · ' + extra.join(' · ') : '') + '</div>';
+    });
+    out += '<div class="scg"><h4>' + esc(g.a) + ' vs ' + esc(g.b) + '</h4>' + lines + '</div>';
+  });
+  out += '</div>';
+  if (A.exact) {
+    var notes = [];
+    inp.teams.forEach(function(m){
+      var c = A.exact.locks.clinch[m];
+      if (c && c.length > 1) notes.push('<b>' + esc(m) + '</b> clinches if he ' + poCondText(c, m) + '.');
+    });
+    inp.teams.forEach(function(m){
+      var c = A.exact.locks.elim[m];
+      if (c && c.length > 1) notes.push('<b>' + esc(m) + '</b> is out if he ' + poCondText(c, m) + '.');
+    });
+    if (notes.length) out += '<p class="muted" style="margin-top:12px">' + notes.join(' ') + '</p>';
+  }
+  out += '</section>';
+
+  // Cage race
+  var cage = inp.teams.slice().sort(function(a, b){ return A.sim[b].last - A.sim[a].last; }).filter(function(m){ return A.sim[m].last > 0; });
+  var safe = inp.teams.filter(function(m){ return A.exact ? A.exact.now[m].safeLast : A.sim[m].last === 0; });
+  out += '<section class="panel"><h3>The cage race</h3>' +
+    '<p class="muted">Odds of finishing last. Ties broken by total points, so the fewest wins is not always the worst spot.</p><div class="cagew">';
+  cage.slice(0, 4).forEach(function(m, i){
+    var s = A.sim[m], st = inp.start[m];
+    out += '<div class="cagec"><div class="cagen">' + esc(m) + '</div>' +
+      '<div class="cagep">' + f1(s.last) + '%</div>' +
+      '<div class="muted">' + rec(st.w, st.l, st.t) + ' · ' + f1(st.pf) + ' pts</div>' +
+      '<div class="muted" style="margin-top:6px">Win wk ' + inp.nextWeek + ': <b>' + (s.win.last == null ? '–' : Math.round(s.win.last) + '%') + '</b> · ' +
+      'lose: <b>' + (s.lose.last == null ? '–' : Math.round(s.lose.last) + '%') + '</b></div></div>';
+  });
+  out += '</div>';
+  if (safe.length) out += '<p class="muted" style="margin-top:12px"><b>Mathematically safe from last:</b> ' + safe.map(esc).join(', ') + '.</p>';
+  out += '</section>';
+  return out;
+}
+
 function viewWeek(){
   var R = recapData(), P = previewData();
   var out = '<div class="stack">' + picksPanel(P) + columnPanel();
