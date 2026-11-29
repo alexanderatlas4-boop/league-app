@@ -212,11 +212,26 @@ ul.story li{margin:3px 0}
 .pobar{display:inline-flex;height:11px;width:150px;background:var(--line);border-radius:2px;overflow:hidden;vertical-align:middle}
 .pobar i{display:block;height:100%}
 .pochip{display:inline-block;font-size:12px;font-weight:700;padding:3px 8px;border-radius:999px;white-space:nowrap}
-.pochip.in{background:rgba(31,122,76,.16);color:#1F7A4C}
-.pochip.win{background:rgba(176,124,12,.16);color:#8A6209}
-.pochip.help{background:rgba(190,96,20,.16);color:#9A5212}
-.pochip.dead{background:rgba(176,42,55,.14);color:#A3252F}
-tr.cutline td{border-bottom:2px solid var(--pennant)}
+.pochip.in{background:rgba(14,92,82,.14);color:#0E5C52}
+.pochip.win{background:rgba(14,92,82,.08);color:#2E7D70}
+.pochip.help{background:rgba(122,74,18,.12);color:#7A4A12}
+.pochip.dead{background:rgba(122,74,18,.2);color:#5E3908}
+tr.cutline td{border-bottom:2px solid var(--ink)}
+.pohm{border-collapse:collapse;width:100%}
+.pohm th{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);
+  font-weight:700;padding:0 4px 6px;text-align:center;white-space:nowrap}
+.pohm th.l{text-align:left}
+.pohm th.grp{font-size:9.5px;color:#8A93A0;padding-bottom:2px}
+.pohm th.grp span{display:block;border-bottom:1px solid var(--line);padding-bottom:3px}
+.pohm td{text-align:center;font-size:12px;font-weight:700;padding:7px 4px;
+  border:1px solid var(--surface)}
+.pohm td.rc{text-align:left;background:transparent;border-bottom:1px solid var(--line);
+  font-size:13px;white-space:nowrap}
+.pohm td.z{background:rgba(0,0,0,.035)}
+.pohm tr.rule td{border:none;padding:8px 0 6px;text-align:left;font-size:11px;
+  font-weight:700;letter-spacing:.03em;background:transparent}
+.pohm tr.rule.good td{color:#0E5C52;border-top:1px dashed #0E5C52}
+.pohm tr.rule.bad td{color:#7A4A12;border-top:1px dashed #7A4A12}
 .scen{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
 .scg{background:var(--bg);border-radius:6px;padding:12px 14px}
 .scg h4{font-size:15px;margin:0 0 8px}
@@ -225,7 +240,7 @@ tr.cutline td{border-bottom:2px solid var(--pennant)}
 .cagew{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:12px}
 .cagec{background:var(--bg);border-radius:6px;padding:12px 14px}
 .cagen{font-weight:700;font-size:15px}
-.cagep{font-size:30px;font-weight:800;color:#A3252F;line-height:1.1;margin:2px 0 4px}
+.cagep{font-size:30px;font-weight:800;color:#7A4A12;line-height:1.1;margin:2px 0 4px}
 @media (max-width:760px){.scen,.cagew{grid-template-columns:1fr}}
 .pwr{margin:0;padding-left:22px}
 .pwr li{margin:0 0 8px}
@@ -1305,6 +1320,9 @@ function poInputs(){
     .sort(function(x, y){ return x.w - y.w; });
   if (!rem.length) return null;
   var start = {}, par = {}, sd0 = scoreSD();
+  var allPfs = [];
+  teams.forEach(function(m){ (played[m] || []).forEach(function(x){ allPfs.push(x.pf); }); });
+  var lmean = allPfs.length ? mean(allPfs) : 110;
   teams.forEach(function(m){
     var list = (played[m] || []).slice().sort(function(a, b){ return a.w - b.w; });
     if (!list.length) return;
@@ -1314,7 +1332,11 @@ function poInputs(){
                  t:list.filter(function(x){ return x.pf === x.pa; }).length,
                  gp:list.length, pf:pfs.reduce(function(a, x){ return a + x; }, 0) };
     start[m].l = list.length - start[m].w - start[m].t;
-    par[m] = { mu:0.65 * mean(pfs) + 0.35 * mean(pfs.slice(-4)), sd:0.5 * own + 0.5 * sd0 };
+    // Shrink each manager's scoring average toward the league average by how few games
+    // it rests on, so one hot September week cannot read as a true talent level.
+    var k = pfs.length / (pfs.length + 4);
+    var ownMu = 0.65 * mean(pfs) + 0.35 * mean(pfs.slice(-4));
+    par[m] = { mu:k * ownMu + (1 - k) * lmean, sd:0.5 * own + 0.5 * sd0 };
   });
   teams = teams.filter(function(m){ return start[m]; });
   return { season:s, teams:teams, start:start, par:par, rem:rem, nextWeek:rem[0].w,
@@ -1333,6 +1355,7 @@ function poSim(inp, runs){
   var winPO = new Array(n).fill(0), winN = new Array(n).fill(0), winBye = new Array(n).fill(0), winLast = new Array(n).fill(0);
   var losePO = new Array(n).fill(0), loseN = new Array(n).fill(0), loseBye = new Array(n).fill(0), loseLast = new Array(n).fill(0);
   var wins = new Array(n), pf = new Array(n), ord = new Array(n), nextRes = new Array(n);
+  var rowc = {};                       // final win total -> count of finishes at each rank
   for (var r = 0; r < runs; r++) {
     for (var i = 0; i < n; i++) { wins[i] = inp.start[T[i]].w + inp.start[T[i]].t / 2; pf[i] = inp.start[T[i]].pf; nextRes[i] = -1; }
     for (var gi = 0; gi < inp.rem.length; gi++) {
@@ -1349,6 +1372,8 @@ function poSim(inp, runs){
     for (var k = 0; k < n; k++) {
       var t = ord[k];
       seedC[t][k]++;
+      var fw = Math.round(wins[t]);
+      (rowc[fw] || (rowc[fw] = new Array(n).fill(0)))[k]++;
       var isPO = k < spots, isBye = k < byes, isLast = k === n - 1;
       if (isPO) po[t]++;
       if (isBye) bye[t]++;
@@ -1365,7 +1390,7 @@ function poSim(inp, runs){
       win:{ po:p(winPO[i], winN[i]), bye:p(winBye[i], winN[i]), last:p(winLast[i], winN[i]) },
       lose:{ po:p(losePO[i], loseN[i]), bye:p(loseBye[i], loseN[i]), last:p(loseLast[i], loseN[i]) } };
   });
-  return out;
+  return { bym:out, rows:rowc, runs:runs };
 }
 function poExact(inp){
   var T = inp.teams, n = T.length, R = inp.rem.length;
@@ -1447,7 +1472,8 @@ function poAll(){
   var key = L.games.length + '|' + (L.upcoming.length ? L.upcoming[0].week : 0);
   if (poCache && poCache.key === key) return poCache.val;
   var inp = poInputs();
-  var val = inp ? { inp:inp, sim:poSim(inp, 20000), exact:poExact(inp) } : null;
+  var sr = inp ? poSim(inp, 20000) : null;
+  var val = inp ? { inp:inp, sim:sr.bym, rows:sr.rows, runs:sr.runs, exact:poExact(inp) } : null;
   poCache = { key:key, val:val };
   return val;
 }
@@ -1473,12 +1499,30 @@ function poStatus(m, A){
   if (s.po >= 2) return ['help', 'Needs chaos'];
   return ['dead', 'Cooked'];
 }
+// Two hues only: teal for a playoff finish, bronze for missing. Depth carries the seed.
+var PO_TEAL = '#0E5C52', PO_TEAL_LITE = '#EDF5F3', PO_BRONZE = '#7A4A12', PO_BRONZE_LITE = '#FBF2E2';
+function poMix(a, b, t){
+  t = Math.max(0, Math.min(1, t));
+  var f = function(i){
+    var x = parseInt(a.substr(i, 2), 16), y = parseInt(b.substr(i, 2), 16);
+    return Math.round(x + (y - x) * t);
+  };
+  return 'rgb(' + f(1) + ',' + f(3) + ',' + f(5) + ')';
+}
+// Never print 100% or 0% off a simulation — the model is not that sure.
+function poPct(p){
+  if (p == null) return '–';
+  if (p === 0) return '0%';
+  if (p > 99.4) return '>99%';
+  if (p < 1) return '<1%';
+  return Math.round(p) + '%';
+}
 function poBar(seeds, spots){
-  var shade = ['#C8922A','#D8A43A','#A8762013','#2E6FB8'];
   var out = '';
   seeds.forEach(function(v, i){
     if (v < 0.4) return;
-    var col = i < 2 ? '#C8922A' : i < spots ? '#2E6FB8' : 'var(--line)';
+    var col = i < spots ? poMix('#9FD4C9', PO_TEAL, 1 - i / Math.max(1, spots - 1))
+                        : poMix(PO_BRONZE_LITE, PO_BRONZE, (i - spots + 1) / 4);
     out += '<i style="width:' + v + '%;background:' + col + '" title="Seed ' + (i + 1) + ': ' + f1(v) + '%"></i>';
   });
   return '<span class="pobar">' + out + '</span>';
@@ -1501,12 +1545,58 @@ function viewPlayoffs(){
     var swing = (s.win.po == null || s.lose.po == null) ? null : s.win.po - s.lose.po;
     out += '<tr' + (i + 1 === spots ? ' class="cutline"' : '') + '><td>' + (i + 1) + '</td>' +
       '<td class="name">' + esc(m) + '</td><td>' + rec(st.w, st.l, st.t) + '</td><td>' + f1(st.pf) + '</td>' +
-      '<td><b>' + Math.round(s.po) + '%</b></td><td>' + Math.round(s.bye) + '%</td>' +
+      '<td><b>' + poPct(s.po) + '</b></td><td>' + poPct(s.bye) + '</td>' +
       '<td>' + (swing == null ? '–' : '+' + Math.round(swing)) + '</td>' +
       '<td class="l"><span class="pochip ' + tag[0] + '">' + tag[1] + '</span></td>' +
       '<td class="l">' + poBar(s.seeds, spots) + '</td></tr>';
   });
   out += '</tbody></table></div></section>';
+
+  // What a record is worth — every final record, how often it happens, where it lands you
+  if (A.rows) {
+    var gp = inp.start[rows[0]].gp + left;          // games in a full regular season
+    var wkeys = Object.keys(A.rows).map(Number).sort(function(a, b){ return b - a; });
+    var shareMax = 0;
+    wkeys.forEach(function(w){
+      var tot = A.rows[w].reduce(function(a, x){ return a + x; }, 0);
+      shareMax = Math.max(shareMax, tot);
+    });
+    var cell = function(p, bad){
+      if (p < 0.5) return '<td class="z"></td>';
+      var t = Math.pow(p / 100, 0.62);
+      var bg = bad ? poMix(PO_BRONZE_LITE, PO_BRONZE, t) : poMix(PO_TEAL_LITE, PO_TEAL, t);
+      var txt = p > 99.4 ? '>99%' : (p < 1 ? '<1%' : Math.round(p) + '%');
+      return '<td style="background:' + bg + ';color:' + (t > 0.55 ? '#fff' : 'var(--ink)') + '">' + txt + '</td>';
+    };
+    var hm = '', prevMade = null;
+    wkeys.forEach(function(w){
+      var c = A.rows[w], tot = c.reduce(function(a, x){ return a + x; }, 0);
+      var made = 100 * c.slice(0, spots).reduce(function(a, x){ return a + x; }, 0) / tot;
+      if (prevMade !== null) {
+        if (prevMade > 99 && made <= 99) hm += '<tr class="rule good"><td colspan="' + (spots + 4) + '">▲ Above this line you are in, more than 99% of the time</td></tr>';
+        else if (prevMade >= 1 && made < 1) hm += '<tr class="rule bad"><td colspan="' + (spots + 4) + '">▼ Below this line the season is over</td></tr>';
+      }
+      prevMade = made;
+      var outC = 100 * c.slice(spots, n - 1).reduce(function(a, x){ return a + x; }, 0) / tot;
+      hm += '<tr><td class="rc">' + w + '–' + (gp - w) + '</td>' +
+        '<td class="rc"><span class="pobar" style="width:120px"><i style="width:' +
+        (100 * tot / shareMax) + '%;background:var(--faint)"></i></span> ' +
+        Math.round(100 * tot / (A.runs * n)) + '%</td>';
+      for (var k = 0; k < spots; k++) hm += cell(100 * c[k] / tot, false);
+      hm += cell(outC, true) + cell(100 * c[n - 1] / tot, true) + '</tr>';
+    });
+    var heads = '';
+    for (var k2 = 0; k2 < spots; k2++) heads += '<th>No. ' + (k2 + 1) + '</th>';
+    out += '<section class="panel"><h3>What a record is worth</h3>' +
+      '<p class="muted">Every final record, how often it happens, and where it lands you. ' +
+      'Read across a row to see what a record buys, or down a column to see what a seed costs.</p>' +
+      '<div class="poscroll"><table class="pohm"><thead>' +
+      '<tr><th class="l" colspan="2"></th><th class="grp" colspan="2"><span>First-round bye</span></th>' +
+      '<th class="grp" colspan="' + (spots - 2) + '"><span>Playoff berth</span></th>' +
+      '<th class="grp" colspan="2"><span>No playoffs</span></th></tr>' +
+      '<tr><th class="l">Record</th><th class="l">How likely</th>' + heads +
+      '<th>Out</th><th>Last</th></tr></thead><tbody>' + hm + '</tbody></table></div></section>';
+  }
 
   // Scenario board
   var wk1 = inp.rem.filter(function(g){ return g.w === inp.nextWeek; });
@@ -1527,9 +1617,9 @@ function viewPlayoffs(){
         });
       }
       lines += '<div class="sl"><span class="who">' + esc(m) + ' wins</span> playoffs ' +
-        '<b>' + (s.win.po == null ? '–' : Math.round(s.win.po) + '%') + '</b>' +
-        (s.bye >= 3 ? ', bye ' + (s.win.bye == null ? '–' : Math.round(s.win.bye) + '%') : '') +
-        (s.last >= 3 ? ', last place ' + (s.win.last == null ? '–' : Math.round(s.win.last) + '%') : '') +
+        '<b>' + poPct(s.win.po) + '</b>' +
+        (s.bye >= 3 ? ', bye ' + poPct(s.win.bye) : '') +
+        (s.last >= 3 ? ', last place ' + poPct(s.win.last) : '') +
         (extra.length ? ' · ' + extra.join(' · ') : '') + '</div>';
     });
     out += '<div class="scg"><h4>' + esc(g.a) + ' vs ' + esc(g.b) + '</h4>' + lines + '</div>';
@@ -1559,8 +1649,8 @@ function viewPlayoffs(){
     out += '<div class="cagec"><div class="cagen">' + esc(m) + '</div>' +
       '<div class="cagep">' + f1(s.last) + '%</div>' +
       '<div class="muted">' + rec(st.w, st.l, st.t) + ' · ' + f1(st.pf) + ' pts</div>' +
-      '<div class="muted" style="margin-top:6px">Win wk ' + inp.nextWeek + ': <b>' + (s.win.last == null ? '–' : Math.round(s.win.last) + '%') + '</b> · ' +
-      'lose: <b>' + (s.lose.last == null ? '–' : Math.round(s.lose.last) + '%') + '</b></div></div>';
+      '<div class="muted" style="margin-top:6px">Win wk ' + inp.nextWeek + ': <b>' + poPct(s.win.last) + '</b> · ' +
+      'lose: <b>' + poPct(s.lose.last) + '</b></div></div>';
   });
   out += '</div>';
   if (safe.length) out += '<p class="muted" style="margin-top:12px"><b>Mathematically safe from last:</b> ' + safe.map(esc).join(', ') + '.</p>';
